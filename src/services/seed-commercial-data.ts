@@ -471,174 +471,177 @@ export async function seedCommercialDataForCompanies(
   });
 
   if (!existingInv1) {
-    await prisma.$transaction(async (tx) => {
-      const inv1 = await tx.salesInvoice.create({
-        data: {
-          companyId: nsCompanyId,
-          branchId: hqBranchId,
-          customerId: c1.id,
-          salesOrderId: so1.id,
-          invoiceNumber: "INV-2026-0101",
-          invoiceNumberNormalized: "INV-2026-0101",
-          status: "PAID",
-          issueDate: daysAgo(14),
-          dueDate: daysFromNow(16),
-          currency: company.currency,
-          customerNameSnapshot: c1.name,
-          customerEmailSnapshot: c1.email,
-          customerPhoneSnapshot: c1.phone,
-          customerTaxIdSnapshot: c1.taxId,
-          billingAddressSnapshot: c1Billing,
-          shippingAddressSnapshot: c1Shipping,
-          companyNameSnapshot: company.name,
-          companyLegalNameSnapshot: company.legalName,
-          companyTaxIdSnapshot: company.taxId,
-          companyAddressSnapshot: companyAddress,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: sq1Calc.subtotal,
-          lineDiscountTotal: sq1Calc.lineDiscountTotal,
-          documentDiscountAmount: sq1Calc.documentDiscountAmount,
-          discountTotal: sq1Calc.discountTotal,
-          taxTotal: sq1Calc.taxTotal,
-          totalAmount: sq1Calc.totalAmount,
-          paidAmount: sq1Calc.totalAmount,
-          balanceDue: new Prisma.Decimal("0.00"),
-          notes: "Delivered from HQ dock",
-          terms: c1.paymentTerms,
-          createdById: actorId,
-          items: {
-            create: sq1Calc.items.map((item) => ({
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
-              unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              unitCostAtSale: new Prisma.Decimal("12.0000"),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
-          },
-        },
-      });
-
-      const pay1 = await tx.customerPayment.create({
-        data: {
-          companyId: nsCompanyId,
-          customerId: c1.id,
-          salesInvoiceId: inv1.id,
-          branchId: hqBranchId,
-          paymentNumber: "PAY-IN-2026-0101",
-          paymentNumberNormalized: "PAY-IN-2026-0101",
-          referenceNumber: "ACH-20260101",
-          referenceNumberNormalized: "ACH-20260101",
-          paymentDate: daysAgo(9),
-          paymentMethod: "BANK_TRANSFER",
-          amount: sq1Calc.totalAmount,
-          currency: company.currency,
-          notes: "Settled in full via ACH transfer",
-          recordedById: actorId,
-        },
-      });
-
-      await tx.customerTransaction.createMany({
-        data: [
-          {
-            companyId: nsCompanyId,
-            customerId: c1.id,
-            salesInvoiceId: inv1.id,
-            reference: "INV-2026-0101",
-            type: "INVOICE",
-            status: "PAID",
-            transactionDate: daysAgo(14),
-            dueDate: daysFromNow(16),
-            amount: sq1Calc.totalAmount,
-            currency: company.currency,
-            notes: "Invoice issued from SO-2026-0101",
-          },
-          {
-            companyId: nsCompanyId,
-            customerId: c1.id,
-            salesInvoiceId: inv1.id,
-            customerPaymentId: pay1.id,
-            reference: "PAY-IN-2026-0101",
-            type: "PAYMENT",
-            status: "PAID",
-            transactionDate: daysAgo(9),
-            amount: sq1Calc.totalAmount,
-            currency: company.currency,
-            notes: "Customer payment against INV-2026-0101",
-          },
-        ],
-      });
-
-      for (const item of sq1Calc.items) {
-        const balance = await tx.stockBalance.findUnique({
-          where: {
-            companyId_productId_warehouseId: {
-              companyId: nsCompanyId,
-              productId: item.productId,
-              warehouseId: hqBranchId,
-            },
-          },
-        });
-        const before = balance ? Number(balance.quantityOnHand) : 0;
-        const after = Math.max(0, round4(before - item.quantity));
-        const unitCost = balance ? Number(balance.averageCost) : 12;
-        const totalValue = round2(after * unitCost);
-        await tx.stockBalance.upsert({
-          where: {
-            companyId_productId_warehouseId: {
-              companyId: nsCompanyId,
-              productId: item.productId,
-              warehouseId: hqBranchId,
-            },
-          },
-          update: {
-            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-            lastMovementAt: daysAgo(14),
-          },
-          create: {
-            companyId: nsCompanyId,
-            productId: item.productId,
-            warehouseId: hqBranchId,
-            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-            averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
-            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-            lastMovementAt: daysAgo(14),
-          },
-        });
-
-        await tx.stockMovement.create({
+    await prisma.$transaction(
+      async (tx) => {
+        const inv1 = await tx.salesInvoice.create({
           data: {
             companyId: nsCompanyId,
-            productId: item.productId,
-            warehouseId: hqBranchId,
-            movementType: "SALE_OUT",
-            quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
-            quantityDelta: new Prisma.Decimal((-item.quantity).toFixed(4)),
-            quantityBefore: new Prisma.Decimal(before.toFixed(4)),
-            quantityAfter: new Prisma.Decimal(after.toFixed(4)),
-            unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
-            totalCost: new Prisma.Decimal(round2(item.quantity * unitCost).toFixed(2)),
-            referenceNumber: "INV-2026-0101",
-            reason: "Sales invoice INV-2026-0101 fulfillment",
-            salesInvoiceId: inv1.id,
+            branchId: hqBranchId,
+            customerId: c1.id,
+            salesOrderId: so1.id,
+            invoiceNumber: "INV-2026-0101",
+            invoiceNumberNormalized: "INV-2026-0101",
+            status: "PAID",
+            issueDate: daysAgo(14),
+            dueDate: daysFromNow(16),
+            currency: company.currency,
+            customerNameSnapshot: c1.name,
+            customerEmailSnapshot: c1.email,
+            customerPhoneSnapshot: c1.phone,
+            customerTaxIdSnapshot: c1.taxId,
+            billingAddressSnapshot: c1Billing,
+            shippingAddressSnapshot: c1Shipping,
+            companyNameSnapshot: company.name,
+            companyLegalNameSnapshot: company.legalName,
+            companyTaxIdSnapshot: company.taxId,
+            companyAddressSnapshot: companyAddress,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: sq1Calc.subtotal,
+            lineDiscountTotal: sq1Calc.lineDiscountTotal,
+            documentDiscountAmount: sq1Calc.documentDiscountAmount,
+            discountTotal: sq1Calc.discountTotal,
+            taxTotal: sq1Calc.taxTotal,
+            totalAmount: sq1Calc.totalAmount,
+            paidAmount: sq1Calc.totalAmount,
+            balanceDue: new Prisma.Decimal("0.00"),
+            notes: "Delivered from HQ dock",
+            terms: c1.paymentTerms,
             createdById: actorId,
-            occurredAt: daysAgo(14),
+            items: {
+              create: sq1Calc.items.map((item) => ({
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
+                unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                unitCostAtSale: new Prisma.Decimal("12.0000"),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
         });
-      }
-    });
+
+        const pay1 = await tx.customerPayment.create({
+          data: {
+            companyId: nsCompanyId,
+            customerId: c1.id,
+            salesInvoiceId: inv1.id,
+            branchId: hqBranchId,
+            paymentNumber: "PAY-IN-2026-0101",
+            paymentNumberNormalized: "PAY-IN-2026-0101",
+            referenceNumber: "ACH-20260101",
+            referenceNumberNormalized: "ACH-20260101",
+            paymentDate: daysAgo(9),
+            paymentMethod: "BANK_TRANSFER",
+            amount: sq1Calc.totalAmount,
+            currency: company.currency,
+            notes: "Settled in full via ACH transfer",
+            recordedById: actorId,
+          },
+        });
+
+        await tx.customerTransaction.createMany({
+          data: [
+            {
+              companyId: nsCompanyId,
+              customerId: c1.id,
+              salesInvoiceId: inv1.id,
+              reference: "INV-2026-0101",
+              type: "INVOICE",
+              status: "PAID",
+              transactionDate: daysAgo(14),
+              dueDate: daysFromNow(16),
+              amount: sq1Calc.totalAmount,
+              currency: company.currency,
+              notes: "Invoice issued from SO-2026-0101",
+            },
+            {
+              companyId: nsCompanyId,
+              customerId: c1.id,
+              salesInvoiceId: inv1.id,
+              customerPaymentId: pay1.id,
+              reference: "PAY-IN-2026-0101",
+              type: "PAYMENT",
+              status: "PAID",
+              transactionDate: daysAgo(9),
+              amount: sq1Calc.totalAmount,
+              currency: company.currency,
+              notes: "Customer payment against INV-2026-0101",
+            },
+          ],
+        });
+
+        for (const item of sq1Calc.items) {
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              companyId_productId_warehouseId: {
+                companyId: nsCompanyId,
+                productId: item.productId,
+                warehouseId: hqBranchId,
+              },
+            },
+          });
+          const before = balance ? Number(balance.quantityOnHand) : 0;
+          const after = Math.max(0, round4(before - item.quantity));
+          const unitCost = balance ? Number(balance.averageCost) : 12;
+          const totalValue = round2(after * unitCost);
+          await tx.stockBalance.upsert({
+            where: {
+              companyId_productId_warehouseId: {
+                companyId: nsCompanyId,
+                productId: item.productId,
+                warehouseId: hqBranchId,
+              },
+            },
+            update: {
+              quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+              totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+              lastMovementAt: daysAgo(14),
+            },
+            create: {
+              companyId: nsCompanyId,
+              productId: item.productId,
+              warehouseId: hqBranchId,
+              quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+              averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
+              totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+              lastMovementAt: daysAgo(14),
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              companyId: nsCompanyId,
+              productId: item.productId,
+              warehouseId: hqBranchId,
+              movementType: "SALE_OUT",
+              quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
+              quantityDelta: new Prisma.Decimal((-item.quantity).toFixed(4)),
+              quantityBefore: new Prisma.Decimal(before.toFixed(4)),
+              quantityAfter: new Prisma.Decimal(after.toFixed(4)),
+              unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
+              totalCost: new Prisma.Decimal(round2(item.quantity * unitCost).toFixed(2)),
+              referenceNumber: "INV-2026-0101",
+              reason: "Sales invoice INV-2026-0101 fulfillment",
+              salesInvoiceId: inv1.id,
+              createdById: actorId,
+              occurredAt: daysAgo(14),
+            },
+          });
+        }
+      },
+      { maxWait: 10_000, timeout: 30_000 }
+    );
   }
   commercialDocsEnsured += 1;
 
@@ -821,113 +824,116 @@ export async function seedCommercialDataForCompanies(
   });
 
   if (!existingInv2) {
-    await prisma.$transaction(async (tx) => {
-      const inv2 = await tx.salesInvoice.create({
-        data: {
-          companyId: nsCompanyId,
-          branchId: eastBranchId,
-          customerId: c2.id,
-          invoiceNumber: "INV-2026-0102",
-          invoiceNumberNormalized: "INV-2026-0102",
-          status: "PARTIAL",
-          issueDate: daysAgo(8),
-          dueDate: daysFromNow(22),
-          currency: company.currency,
-          customerNameSnapshot: c2.name,
-          customerEmailSnapshot: c2.email,
-          customerPhoneSnapshot: c2.phone,
-          customerTaxIdSnapshot: c2.taxId,
-          billingAddressSnapshot: c2Billing,
-          companyNameSnapshot: company.name,
-          companyLegalNameSnapshot: company.legalName,
-          companyTaxIdSnapshot: company.taxId,
-          companyAddressSnapshot: companyAddress,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: inv2Calc.subtotal,
-          lineDiscountTotal: inv2Calc.lineDiscountTotal,
-          documentDiscountAmount: inv2Calc.documentDiscountAmount,
-          discountTotal: inv2Calc.discountTotal,
-          taxTotal: inv2Calc.taxTotal,
-          totalAmount: inv2Calc.totalAmount,
-          paidAmount: new Prisma.Decimal(partialInvPaid.toFixed(2)),
-          balanceDue: new Prisma.Decimal(partialInvBalance.toFixed(2)),
-          notes: "Direct emergency dispatch; 50% deposit collected.",
-          terms: c2.paymentTerms,
-          createdById: actorId,
-          items: {
-            create: inv2Calc.items.map((item) => ({
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
-              unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              unitCostAtSale: new Prisma.Decimal("35.0000"),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
-          },
-        },
-      });
-
-      const pay2 = await tx.customerPayment.create({
-        data: {
-          companyId: nsCompanyId,
-          customerId: c2.id,
-          salesInvoiceId: inv2.id,
-          branchId: eastBranchId,
-          paymentNumber: "PAY-IN-2026-0102",
-          paymentNumberNormalized: "PAY-IN-2026-0102",
-          referenceNumber: "CARD-9811",
-          referenceNumberNormalized: "CARD-9811",
-          paymentDate: daysAgo(6),
-          paymentMethod: "CARD",
-          amount: new Prisma.Decimal(partialInvPaid.toFixed(2)),
-          currency: company.currency,
-          notes: "50% deposit via corporate card",
-          recordedById: actorId,
-        },
-      });
-
-      await tx.customerTransaction.createMany({
-        data: [
-          {
+    await prisma.$transaction(
+      async (tx) => {
+        const inv2 = await tx.salesInvoice.create({
+          data: {
             companyId: nsCompanyId,
+            branchId: eastBranchId,
             customerId: c2.id,
-            salesInvoiceId: inv2.id,
-            reference: "INV-2026-0102",
-            type: "INVOICE",
+            invoiceNumber: "INV-2026-0102",
+            invoiceNumberNormalized: "INV-2026-0102",
             status: "PARTIAL",
-            transactionDate: daysAgo(8),
+            issueDate: daysAgo(8),
             dueDate: daysFromNow(22),
-            amount: inv2Calc.totalAmount,
             currency: company.currency,
-            notes: "Direct sales invoice",
+            customerNameSnapshot: c2.name,
+            customerEmailSnapshot: c2.email,
+            customerPhoneSnapshot: c2.phone,
+            customerTaxIdSnapshot: c2.taxId,
+            billingAddressSnapshot: c2Billing,
+            companyNameSnapshot: company.name,
+            companyLegalNameSnapshot: company.legalName,
+            companyTaxIdSnapshot: company.taxId,
+            companyAddressSnapshot: companyAddress,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: inv2Calc.subtotal,
+            lineDiscountTotal: inv2Calc.lineDiscountTotal,
+            documentDiscountAmount: inv2Calc.documentDiscountAmount,
+            discountTotal: inv2Calc.discountTotal,
+            taxTotal: inv2Calc.taxTotal,
+            totalAmount: inv2Calc.totalAmount,
+            paidAmount: new Prisma.Decimal(partialInvPaid.toFixed(2)),
+            balanceDue: new Prisma.Decimal(partialInvBalance.toFixed(2)),
+            notes: "Direct emergency dispatch; 50% deposit collected.",
+            terms: c2.paymentTerms,
+            createdById: actorId,
+            items: {
+              create: inv2Calc.items.map((item) => ({
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
+                unitPrice: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                unitCostAtSale: new Prisma.Decimal("35.0000"),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
-          {
+        });
+
+        const pay2 = await tx.customerPayment.create({
+          data: {
             companyId: nsCompanyId,
             customerId: c2.id,
             salesInvoiceId: inv2.id,
-            customerPaymentId: pay2.id,
-            reference: "PAY-IN-2026-0102",
-            type: "PAYMENT",
-            status: "PAID",
-            transactionDate: daysAgo(6),
+            branchId: eastBranchId,
+            paymentNumber: "PAY-IN-2026-0102",
+            paymentNumberNormalized: "PAY-IN-2026-0102",
+            referenceNumber: "CARD-9811",
+            referenceNumberNormalized: "CARD-9811",
+            paymentDate: daysAgo(6),
+            paymentMethod: "CARD",
             amount: new Prisma.Decimal(partialInvPaid.toFixed(2)),
             currency: company.currency,
-            notes: "Deposit received for INV-2026-0102",
+            notes: "50% deposit via corporate card",
+            recordedById: actorId,
           },
-        ],
-      });
-    });
+        });
+
+        await tx.customerTransaction.createMany({
+          data: [
+            {
+              companyId: nsCompanyId,
+              customerId: c2.id,
+              salesInvoiceId: inv2.id,
+              reference: "INV-2026-0102",
+              type: "INVOICE",
+              status: "PARTIAL",
+              transactionDate: daysAgo(8),
+              dueDate: daysFromNow(22),
+              amount: inv2Calc.totalAmount,
+              currency: company.currency,
+              notes: "Direct sales invoice",
+            },
+            {
+              companyId: nsCompanyId,
+              customerId: c2.id,
+              salesInvoiceId: inv2.id,
+              customerPaymentId: pay2.id,
+              reference: "PAY-IN-2026-0102",
+              type: "PAYMENT",
+              status: "PAID",
+              transactionDate: daysAgo(6),
+              amount: new Prisma.Decimal(partialInvPaid.toFixed(2)),
+              currency: company.currency,
+              notes: "Deposit received for INV-2026-0102",
+            },
+          ],
+        });
+      },
+      { maxWait: 10_000, timeout: 30_000 }
+    );
   }
   commercialDocsEnsured += 1;
 
@@ -958,235 +964,240 @@ export async function seedCommercialDataForCompanies(
   });
 
   if (!existingPo1) {
-    await prisma.$transaction(async (tx) => {
-      const po1 = await tx.purchaseOrder.create({
-        data: {
-          companyId: nsCompanyId,
-          branchId: hqBranchId,
-          supplierId: s1.id,
-          poNumber: "PO-2026-0201",
-          poNumberNormalized: "PO-2026-0201",
-          status: "PAID",
-          orderDate: daysAgo(20),
-          expectedDate: daysAgo(13),
-          orderedAt: daysAgo(19),
-          receivedAt: daysAgo(13),
-          currency: company.currency,
-          supplierNameSnapshot: s1.name,
-          supplierAddressSnapshot: s1Address,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: po1Calc.subtotal,
-          lineDiscountTotal: po1Calc.lineDiscountTotal,
-          documentDiscountAmount: po1Calc.documentDiscountAmount,
-          discountTotal: po1Calc.discountTotal,
-          taxTotal: po1Calc.taxTotal,
-          totalAmount: po1Calc.totalAmount,
-          notes: "Standard HQ safety replenishment.",
-          terms: s1.paymentTerms,
-          approvedById: actorId,
-          createdById: actorId,
-          updatedById: actorId,
-          items: {
-            create: po1Calc.items.map((item) => ({
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              orderedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
-              receivedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
-              billedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
-              unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
+    await prisma.$transaction(
+      async (tx) => {
+        const po1 = await tx.purchaseOrder.create({
+          data: {
+            companyId: nsCompanyId,
+            branchId: hqBranchId,
+            supplierId: s1.id,
+            poNumber: "PO-2026-0201",
+            poNumberNormalized: "PO-2026-0201",
+            status: "PAID",
+            orderDate: daysAgo(20),
+            expectedDate: daysAgo(13),
+            orderedAt: daysAgo(19),
+            receivedAt: daysAgo(13),
+            currency: company.currency,
+            supplierNameSnapshot: s1.name,
+            supplierAddressSnapshot: s1Address,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: po1Calc.subtotal,
+            lineDiscountTotal: po1Calc.lineDiscountTotal,
+            documentDiscountAmount: po1Calc.documentDiscountAmount,
+            discountTotal: po1Calc.discountTotal,
+            taxTotal: po1Calc.taxTotal,
+            totalAmount: po1Calc.totalAmount,
+            notes: "Standard HQ safety replenishment.",
+            terms: s1.paymentTerms,
+            approvedById: actorId,
+            createdById: actorId,
+            updatedById: actorId,
+            items: {
+              create: po1Calc.items.map((item) => ({
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                orderedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
+                receivedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
+                billedQty: new Prisma.Decimal(item.quantity.toFixed(4)),
+                unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
-        },
-        include: { items: true },
-      });
+          include: { items: true },
+        });
 
-      const poItem = po1.items[0]!;
-      const grn1 = await tx.purchaseReceipt.create({
-        data: {
-          companyId: nsCompanyId,
-          purchaseOrderId: po1.id,
-          warehouseId: hqBranchId,
-          supplierId: s1.id,
-          receiptNumber: "GRN-2026-0201",
-          receiptNumberNormalized: "GRN-2026-0201",
-          receivedAt: daysAgo(13),
-          notes: "All 12 cases inspected on HQ dock.",
-          receivedById: actorId,
-        },
-      });
+        const poItem = po1.items[0]!;
+        const grn1 = await tx.purchaseReceipt.create({
+          data: {
+            companyId: nsCompanyId,
+            purchaseOrderId: po1.id,
+            warehouseId: hqBranchId,
+            supplierId: s1.id,
+            receiptNumber: "GRN-2026-0201",
+            receiptNumberNormalized: "GRN-2026-0201",
+            receivedAt: daysAgo(13),
+            notes: "All 12 cases inspected on HQ dock.",
+            receivedById: actorId,
+          },
+        });
 
-      await tx.purchaseReceiptItem.create({
-        data: {
-          companyId: nsCompanyId,
-          receiptId: grn1.id,
-          purchaseOrderItemId: poItem.id,
-          productId: pGlv.id,
-          productSku: pGlv.sku,
-          productName: pGlv.name,
-          unitCode: pGlv.unit?.code ?? null,
-          quantityReceived: poItem.orderedQty,
-          unitCost: poItem.unitCost,
-          totalCost: new Prisma.Decimal(round2(12 * Number(poItem.unitCost)).toFixed(2)),
-        },
-      });
+        await tx.purchaseReceiptItem.create({
+          data: {
+            companyId: nsCompanyId,
+            receiptId: grn1.id,
+            purchaseOrderItemId: poItem.id,
+            productId: pGlv.id,
+            productSku: pGlv.sku,
+            productName: pGlv.name,
+            unitCode: pGlv.unit?.code ?? null,
+            quantityReceived: poItem.orderedQty,
+            unitCost: poItem.unitCost,
+            totalCost: new Prisma.Decimal(
+              round2(12 * Number(poItem.unitCost)).toFixed(2)
+            ),
+          },
+        });
 
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          companyId_productId_warehouseId: {
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            companyId_productId_warehouseId: {
+              companyId: nsCompanyId,
+              productId: pGlv.id,
+              warehouseId: hqBranchId,
+            },
+          },
+        });
+        const before = balance ? Number(balance.quantityOnHand) : 0;
+        const after = round4(before + 12);
+        const unitCost = Number(poItem.unitCost);
+        const totalValue = round2(after * unitCost);
+        await tx.stockBalance.upsert({
+          where: {
+            companyId_productId_warehouseId: {
+              companyId: nsCompanyId,
+              productId: pGlv.id,
+              warehouseId: hqBranchId,
+            },
+          },
+          update: {
+            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+            lastMovementAt: daysAgo(13),
+          },
+          create: {
             companyId: nsCompanyId,
             productId: pGlv.id,
             warehouseId: hqBranchId,
+            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+            averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
+            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+            lastMovementAt: daysAgo(13),
           },
-        },
-      });
-      const before = balance ? Number(balance.quantityOnHand) : 0;
-      const after = round4(before + 12);
-      const unitCost = Number(poItem.unitCost);
-      const totalValue = round2(after * unitCost);
-      await tx.stockBalance.upsert({
-        where: {
-          companyId_productId_warehouseId: {
+        });
+
+        await tx.stockMovement.create({
+          data: {
             companyId: nsCompanyId,
             productId: pGlv.id,
             warehouseId: hqBranchId,
+            movementType: "PURCHASE_RECEIPT",
+            quantity: new Prisma.Decimal("12.0000"),
+            quantityDelta: new Prisma.Decimal("12.0000"),
+            quantityBefore: new Prisma.Decimal(before.toFixed(4)),
+            quantityAfter: new Prisma.Decimal(after.toFixed(4)),
+            unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
+            totalCost: new Prisma.Decimal(round2(12 * unitCost).toFixed(2)),
+            referenceNumber: "GRN-2026-0201",
+            reason: "Goods receipt for PO-2026-0201",
+            goodsReceiptId: grn1.id,
+            createdById: actorId,
+            occurredAt: daysAgo(13),
           },
-        },
-        update: {
-          quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-          totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-          lastMovementAt: daysAgo(13),
-        },
-        create: {
-          companyId: nsCompanyId,
-          productId: pGlv.id,
-          warehouseId: hqBranchId,
-          quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-          averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
-          totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-          lastMovementAt: daysAgo(13),
-        },
-      });
+        });
 
-      await tx.stockMovement.create({
-        data: {
-          companyId: nsCompanyId,
-          productId: pGlv.id,
-          warehouseId: hqBranchId,
-          movementType: "PURCHASE_RECEIPT",
-          quantity: new Prisma.Decimal("12.0000"),
-          quantityDelta: new Prisma.Decimal("12.0000"),
-          quantityBefore: new Prisma.Decimal(before.toFixed(4)),
-          quantityAfter: new Prisma.Decimal(after.toFixed(4)),
-          unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
-          totalCost: new Prisma.Decimal(round2(12 * unitCost).toFixed(2)),
-          referenceNumber: "GRN-2026-0201",
-          reason: "Goods receipt for PO-2026-0201",
-          goodsReceiptId: grn1.id,
-          createdById: actorId,
-          occurredAt: daysAgo(13),
-        },
-      });
-
-      const bill1 = await tx.supplierBill.create({
-        data: {
-          companyId: nsCompanyId,
-          purchaseOrderId: po1.id,
-          supplierId: s1.id,
-          branchId: hqBranchId,
-          billNumber: "BILL-2026-0201",
-          billNumberNormalized: "BILL-2026-0201",
-          vendorInvoiceNumber: "SUP-INV-4490",
-          status: "PAID",
-          billDate: daysAgo(12),
-          dueDate: daysFromNow(18),
-          currency: company.currency,
-          supplierNameSnapshot: s1.name,
-          supplierEmailSnapshot: s1.email,
-          supplierTaxIdSnapshot: s1.taxId,
-          supplierAddressSnapshot: s1Address,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: po1Calc.subtotal,
-          lineDiscountTotal: po1Calc.lineDiscountTotal,
-          documentDiscountAmount: po1Calc.documentDiscountAmount,
-          discountTotal: po1Calc.discountTotal,
-          taxTotal: po1Calc.taxTotal,
-          totalAmount: po1Calc.totalAmount,
-          paidAmount: po1Calc.totalAmount,
-          balanceDue: new Prisma.Decimal("0.00"),
-          notes: "Matched 3-way against PO-2026-0201 & GRN-2026-0201",
-          createdById: actorId,
-          items: {
-            create: po1Calc.items.map((item) => ({
-              purchaseOrderItemId: poItem.id,
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
-              unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
+        const bill1 = await tx.supplierBill.create({
+          data: {
+            companyId: nsCompanyId,
+            purchaseOrderId: po1.id,
+            supplierId: s1.id,
+            branchId: hqBranchId,
+            billNumber: "BILL-2026-0201",
+            billNumberNormalized: "BILL-2026-0201",
+            vendorInvoiceNumber: "SUP-INV-4490",
+            status: "PAID",
+            billDate: daysAgo(12),
+            dueDate: daysFromNow(18),
+            currency: company.currency,
+            supplierNameSnapshot: s1.name,
+            supplierEmailSnapshot: s1.email,
+            supplierTaxIdSnapshot: s1.taxId,
+            supplierAddressSnapshot: s1Address,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: po1Calc.subtotal,
+            lineDiscountTotal: po1Calc.lineDiscountTotal,
+            documentDiscountAmount: po1Calc.documentDiscountAmount,
+            discountTotal: po1Calc.discountTotal,
+            taxTotal: po1Calc.taxTotal,
+            totalAmount: po1Calc.totalAmount,
+            paidAmount: po1Calc.totalAmount,
+            balanceDue: new Prisma.Decimal("0.00"),
+            notes: "Matched 3-way against PO-2026-0201 & GRN-2026-0201",
+            createdById: actorId,
+            items: {
+              create: po1Calc.items.map((item) => ({
+                purchaseOrderItemId: poItem.id,
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
+                unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
-        },
-      });
+        });
 
-      await tx.supplierPayment.create({
-        data: {
-          companyId: nsCompanyId,
-          supplierId: s1.id,
-          supplierBillId: bill1.id,
-          branchId: hqBranchId,
-          paymentNumber: "PAY-OUT-2026-0201",
-          paymentNumberNormalized: "PAY-OUT-2026-0201",
-          referenceNumber: "WIRE-88201",
-          referenceNumberNormalized: "WIRE-88201",
-          paymentDate: daysAgo(7),
-          paymentMethod: "BANK_TRANSFER",
-          amount: po1Calc.totalAmount,
-          currency: company.currency,
-          notes: "Wire remittance to supplier",
-          recordedById: actorId,
-        },
-      });
+        await tx.supplierPayment.create({
+          data: {
+            companyId: nsCompanyId,
+            supplierId: s1.id,
+            supplierBillId: bill1.id,
+            branchId: hqBranchId,
+            paymentNumber: "PAY-OUT-2026-0201",
+            paymentNumberNormalized: "PAY-OUT-2026-0201",
+            referenceNumber: "WIRE-88201",
+            referenceNumberNormalized: "WIRE-88201",
+            paymentDate: daysAgo(7),
+            paymentMethod: "BANK_TRANSFER",
+            amount: po1Calc.totalAmount,
+            currency: company.currency,
+            notes: "Wire remittance to supplier",
+            recordedById: actorId,
+          },
+        });
 
-      await tx.supplierPurchase.create({
-        data: {
-          companyId: nsCompanyId,
-          supplierId: s1.id,
-          purchaseOrderId: po1.id,
-          reference: "PO-2026-0201",
-          status: "PAID",
-          orderDate: daysAgo(20),
-          expectedDate: daysAgo(13),
-          receivedDate: daysAgo(13),
-          totalAmount: po1Calc.totalAmount,
-          currency: company.currency,
-          itemCount: 1,
-          notes: "Paid via BILL-2026-0201",
-        },
-      });
-    });
+        await tx.supplierPurchase.create({
+          data: {
+            companyId: nsCompanyId,
+            supplierId: s1.id,
+            purchaseOrderId: po1.id,
+            reference: "PO-2026-0201",
+            status: "PAID",
+            orderDate: daysAgo(20),
+            expectedDate: daysAgo(13),
+            receivedDate: daysAgo(13),
+            totalAmount: po1Calc.totalAmount,
+            currency: company.currency,
+            itemCount: 1,
+            notes: "Paid via BILL-2026-0201",
+          },
+        });
+      },
+      { maxWait: 10_000, timeout: 30_000 }
+    );
   }
   commercialDocsEnsured += 1;
 
@@ -1231,198 +1242,203 @@ export async function seedCommercialDataForCompanies(
       },
     ]);
 
-    await prisma.$transaction(async (tx) => {
-      const po2 = await tx.purchaseOrder.create({
-        data: {
-          companyId: nsCompanyId,
-          branchId: hqBranchId,
-          supplierId: s2.id,
-          poNumber: "PO-2026-0202",
-          poNumberNormalized: "PO-2026-0202",
-          status: "PARTIALLY_RECEIVED",
-          orderDate: daysAgo(9),
-          expectedDate: daysFromNow(3),
-          orderedAt: daysAgo(9),
-          currency: company.currency,
-          supplierNameSnapshot: s2.name,
-          supplierAddressSnapshot: s2Address,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: po2Calc.subtotal,
-          lineDiscountTotal: po2Calc.lineDiscountTotal,
-          documentDiscountAmount: po2Calc.documentDiscountAmount,
-          discountTotal: po2Calc.discountTotal,
-          taxTotal: po2Calc.taxTotal,
-          totalAmount: po2Calc.totalAmount,
-          notes: "Split delivery: 10 units arrived, 10 units in transit.",
-          terms: s2.paymentTerms,
-          approvedById: actorId,
-          createdById: actorId,
-          updatedById: actorId,
-          items: {
-            create: po2Calc.items.map((item) => ({
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              orderedQty: new Prisma.Decimal("20.0000"),
-              receivedQty: new Prisma.Decimal("10.0000"),
-              billedQty: new Prisma.Decimal("10.0000"),
-              unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
+    await prisma.$transaction(
+      async (tx) => {
+        const po2 = await tx.purchaseOrder.create({
+          data: {
+            companyId: nsCompanyId,
+            branchId: hqBranchId,
+            supplierId: s2.id,
+            poNumber: "PO-2026-0202",
+            poNumberNormalized: "PO-2026-0202",
+            status: "PARTIALLY_RECEIVED",
+            orderDate: daysAgo(9),
+            expectedDate: daysFromNow(3),
+            orderedAt: daysAgo(9),
+            currency: company.currency,
+            supplierNameSnapshot: s2.name,
+            supplierAddressSnapshot: s2Address,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: po2Calc.subtotal,
+            lineDiscountTotal: po2Calc.lineDiscountTotal,
+            documentDiscountAmount: po2Calc.documentDiscountAmount,
+            discountTotal: po2Calc.discountTotal,
+            taxTotal: po2Calc.taxTotal,
+            totalAmount: po2Calc.totalAmount,
+            notes: "Split delivery: 10 units arrived, 10 units in transit.",
+            terms: s2.paymentTerms,
+            approvedById: actorId,
+            createdById: actorId,
+            updatedById: actorId,
+            items: {
+              create: po2Calc.items.map((item) => ({
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                orderedQty: new Prisma.Decimal("20.0000"),
+                receivedQty: new Prisma.Decimal("10.0000"),
+                billedQty: new Prisma.Decimal("10.0000"),
+                unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
-        },
-        include: { items: true },
-      });
+          include: { items: true },
+        });
 
-      const poItem = po2.items[0]!;
-      const grn2 = await tx.purchaseReceipt.create({
-        data: {
-          companyId: nsCompanyId,
-          purchaseOrderId: po2.id,
-          warehouseId: hqBranchId,
-          supplierId: s2.id,
-          receiptNumber: "GRN-2026-0202",
-          receiptNumberNormalized: "GRN-2026-0202",
-          receivedAt: daysAgo(4),
-          notes: "First pallet of 10 cartons received.",
-          receivedById: actorId,
-        },
-      });
+        const poItem = po2.items[0]!;
+        const grn2 = await tx.purchaseReceipt.create({
+          data: {
+            companyId: nsCompanyId,
+            purchaseOrderId: po2.id,
+            warehouseId: hqBranchId,
+            supplierId: s2.id,
+            receiptNumber: "GRN-2026-0202",
+            receiptNumberNormalized: "GRN-2026-0202",
+            receivedAt: daysAgo(4),
+            notes: "First pallet of 10 cartons received.",
+            receivedById: actorId,
+          },
+        });
 
-      await tx.purchaseReceiptItem.create({
-        data: {
-          companyId: nsCompanyId,
-          receiptId: grn2.id,
-          purchaseOrderItemId: poItem.id,
-          productId: pBox.id,
-          productSku: pBox.sku,
-          productName: pBox.name,
-          unitCode: pBox.unit?.code ?? null,
-          quantityReceived: new Prisma.Decimal("10.0000"),
-          unitCost: poItem.unitCost,
-          totalCost: new Prisma.Decimal(round2(10 * Number(poItem.unitCost)).toFixed(2)),
-        },
-      });
+        await tx.purchaseReceiptItem.create({
+          data: {
+            companyId: nsCompanyId,
+            receiptId: grn2.id,
+            purchaseOrderItemId: poItem.id,
+            productId: pBox.id,
+            productSku: pBox.sku,
+            productName: pBox.name,
+            unitCode: pBox.unit?.code ?? null,
+            quantityReceived: new Prisma.Decimal("10.0000"),
+            unitCost: poItem.unitCost,
+            totalCost: new Prisma.Decimal(
+              round2(10 * Number(poItem.unitCost)).toFixed(2)
+            ),
+          },
+        });
 
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          companyId_productId_warehouseId: {
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            companyId_productId_warehouseId: {
+              companyId: nsCompanyId,
+              productId: pBox.id,
+              warehouseId: hqBranchId,
+            },
+          },
+        });
+        const before = balance ? Number(balance.quantityOnHand) : 0;
+        const after = round4(before + 10);
+        const unitCost = Number(poItem.unitCost);
+        const totalValue = round2(after * unitCost);
+        await tx.stockBalance.upsert({
+          where: {
+            companyId_productId_warehouseId: {
+              companyId: nsCompanyId,
+              productId: pBox.id,
+              warehouseId: hqBranchId,
+            },
+          },
+          update: {
+            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+            lastMovementAt: daysAgo(4),
+          },
+          create: {
             companyId: nsCompanyId,
             productId: pBox.id,
             warehouseId: hqBranchId,
+            quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
+            averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
+            totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
+            lastMovementAt: daysAgo(4),
           },
-        },
-      });
-      const before = balance ? Number(balance.quantityOnHand) : 0;
-      const after = round4(before + 10);
-      const unitCost = Number(poItem.unitCost);
-      const totalValue = round2(after * unitCost);
-      await tx.stockBalance.upsert({
-        where: {
-          companyId_productId_warehouseId: {
+        });
+
+        await tx.stockMovement.create({
+          data: {
             companyId: nsCompanyId,
             productId: pBox.id,
             warehouseId: hqBranchId,
+            movementType: "PURCHASE_RECEIPT",
+            quantity: new Prisma.Decimal("10.0000"),
+            quantityDelta: new Prisma.Decimal("10.0000"),
+            quantityBefore: new Prisma.Decimal(before.toFixed(4)),
+            quantityAfter: new Prisma.Decimal(after.toFixed(4)),
+            unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
+            totalCost: new Prisma.Decimal(round2(10 * unitCost).toFixed(2)),
+            referenceNumber: "GRN-2026-0202",
+            reason: "Partial goods receipt for PO-2026-0202",
+            goodsReceiptId: grn2.id,
+            createdById: actorId,
+            occurredAt: daysAgo(4),
           },
-        },
-        update: {
-          quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-          totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-          lastMovementAt: daysAgo(4),
-        },
-        create: {
-          companyId: nsCompanyId,
-          productId: pBox.id,
-          warehouseId: hqBranchId,
-          quantityOnHand: new Prisma.Decimal(after.toFixed(4)),
-          averageCost: new Prisma.Decimal(unitCost.toFixed(4)),
-          totalValue: new Prisma.Decimal(totalValue.toFixed(2)),
-          lastMovementAt: daysAgo(4),
-        },
-      });
+        });
 
-      await tx.stockMovement.create({
-        data: {
-          companyId: nsCompanyId,
-          productId: pBox.id,
-          warehouseId: hqBranchId,
-          movementType: "PURCHASE_RECEIPT",
-          quantity: new Prisma.Decimal("10.0000"),
-          quantityDelta: new Prisma.Decimal("10.0000"),
-          quantityBefore: new Prisma.Decimal(before.toFixed(4)),
-          quantityAfter: new Prisma.Decimal(after.toFixed(4)),
-          unitCost: new Prisma.Decimal(unitCost.toFixed(4)),
-          totalCost: new Prisma.Decimal(round2(10 * unitCost).toFixed(2)),
-          referenceNumber: "GRN-2026-0202",
-          reason: "Partial goods receipt for PO-2026-0202",
-          goodsReceiptId: grn2.id,
-          createdById: actorId,
-          occurredAt: daysAgo(4),
-        },
-      });
-
-      await tx.supplierBill.create({
-        data: {
-          companyId: nsCompanyId,
-          purchaseOrderId: po2.id,
-          supplierId: s2.id,
-          branchId: hqBranchId,
-          billNumber: "BILL-2026-0202",
-          billNumberNormalized: "BILL-2026-0202",
-          vendorInvoiceNumber: "MW-2026-771",
-          status: "POSTED",
-          billDate: daysAgo(3),
-          dueDate: daysFromNow(27),
-          currency: company.currency,
-          supplierNameSnapshot: s2.name,
-          supplierEmailSnapshot: s2.email,
-          supplierTaxIdSnapshot: s2.taxId,
-          supplierAddressSnapshot: s2Address,
-          discountType: "PERCENTAGE",
-          discountValue: new Prisma.Decimal("0"),
-          subtotal: partialBillCalc.subtotal,
-          lineDiscountTotal: partialBillCalc.lineDiscountTotal,
-          documentDiscountAmount: partialBillCalc.documentDiscountAmount,
-          discountTotal: partialBillCalc.discountTotal,
-          taxTotal: partialBillCalc.taxTotal,
-          totalAmount: partialBillCalc.totalAmount,
-          paidAmount: new Prisma.Decimal("0.00"),
-          balanceDue: partialBillCalc.totalAmount,
-          notes: "Billed for first received tranche (10 units).",
-          createdById: actorId,
-          items: {
-            create: partialBillCalc.items.map((item) => ({
-              purchaseOrderItemId: poItem.id,
-              lineNumber: item.lineNumber,
-              productId: item.productId,
-              productSku: item.productSku,
-              productName: item.productName,
-              unitCode: item.unitCode,
-              description: item.description,
-              quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
-              unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
-              grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
-              discountType: item.discountType,
-              discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
-              discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
-              taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
-              taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
-              lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
-            })),
+        await tx.supplierBill.create({
+          data: {
+            companyId: nsCompanyId,
+            purchaseOrderId: po2.id,
+            supplierId: s2.id,
+            branchId: hqBranchId,
+            billNumber: "BILL-2026-0202",
+            billNumberNormalized: "BILL-2026-0202",
+            vendorInvoiceNumber: "MW-2026-771",
+            status: "POSTED",
+            billDate: daysAgo(3),
+            dueDate: daysFromNow(27),
+            currency: company.currency,
+            supplierNameSnapshot: s2.name,
+            supplierEmailSnapshot: s2.email,
+            supplierTaxIdSnapshot: s2.taxId,
+            supplierAddressSnapshot: s2Address,
+            discountType: "PERCENTAGE",
+            discountValue: new Prisma.Decimal("0"),
+            subtotal: partialBillCalc.subtotal,
+            lineDiscountTotal: partialBillCalc.lineDiscountTotal,
+            documentDiscountAmount: partialBillCalc.documentDiscountAmount,
+            discountTotal: partialBillCalc.discountTotal,
+            taxTotal: partialBillCalc.taxTotal,
+            totalAmount: partialBillCalc.totalAmount,
+            paidAmount: new Prisma.Decimal("0.00"),
+            balanceDue: partialBillCalc.totalAmount,
+            notes: "Billed for first received tranche (10 units).",
+            createdById: actorId,
+            items: {
+              create: partialBillCalc.items.map((item) => ({
+                purchaseOrderItemId: poItem.id,
+                lineNumber: item.lineNumber,
+                productId: item.productId,
+                productSku: item.productSku,
+                productName: item.productName,
+                unitCode: item.unitCode,
+                description: item.description,
+                quantity: new Prisma.Decimal(item.quantity.toFixed(4)),
+                unitCost: new Prisma.Decimal(item.unitPrice.toFixed(4)),
+                grossAmount: new Prisma.Decimal(item.grossAmount.toFixed(2)),
+                discountType: item.discountType,
+                discountValue: new Prisma.Decimal(item.discountValue.toFixed(4)),
+                discountAmount: new Prisma.Decimal(item.discountAmount.toFixed(2)),
+                taxRate: new Prisma.Decimal(item.taxRate.toFixed(2)),
+                taxAmount: new Prisma.Decimal(item.taxAmount.toFixed(2)),
+                lineTotal: new Prisma.Decimal(item.lineTotal.toFixed(2)),
+              })),
+            },
           },
-        },
-      });
-    });
+        });
+      },
+      { maxWait: 10_000, timeout: 30_000 }
+    );
   }
   commercialDocsEnsured += 1;
 

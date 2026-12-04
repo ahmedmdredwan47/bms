@@ -405,32 +405,35 @@ export async function seedMultiTenantData(options: {
     });
 
     if (!user) {
-      user = await prisma.$transaction(async (tx) => {
-        const created = await tx.user.create({
-          data: {
-            name: userDef.name,
-            email: userDef.email,
-            emailVerified: true,
-            phone: userDef.phone,
-            jobTitle: userDef.jobTitle,
-            timezone: userDef.timezone,
-            role: userDef.platformRole ?? "STAFF",
-            isActive: true,
-          },
-          select: { id: true, email: true },
-        });
+      user = await prisma.$transaction(
+        async (tx) => {
+          const created = await tx.user.create({
+            data: {
+              name: userDef.name,
+              email: userDef.email,
+              emailVerified: true,
+              phone: userDef.phone,
+              jobTitle: userDef.jobTitle,
+              timezone: userDef.timezone,
+              role: userDef.platformRole ?? "STAFF",
+              isActive: true,
+            },
+            select: { id: true, email: true },
+          });
 
-        await tx.account.create({
-          data: {
-            userId: created.id,
-            providerId: "credential",
-            accountId: created.id,
-            password: passwordHash,
-          },
-        });
+          await tx.account.create({
+            data: {
+              userId: created.id,
+              providerId: "credential",
+              accountId: created.id,
+              password: passwordHash,
+            },
+          });
 
-        return created;
-      });
+          return created;
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+      );
       usersCreated += 1;
     } else {
       usersExisting += 1;

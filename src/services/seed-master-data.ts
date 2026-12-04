@@ -1752,100 +1752,103 @@ export async function seedMasterDataForCompanies(
       const actorUserId = actorMap?.get(def.companySlug) ?? null;
       const occurredAt = new Date(Date.now() - def.daysAgo * 86_400_000);
 
-      await prisma.$transaction(async (tx) => {
-        const currentBal = await tx.stockBalance.findUnique({
-          where: {
-            companyId_productId_warehouseId: {
+      await prisma.$transaction(
+        async (tx) => {
+          const currentBal = await tx.stockBalance.findUnique({
+            where: {
+              companyId_productId_warehouseId: {
+                companyId,
+                productId: product.id,
+                warehouseId,
+              },
+            },
+          });
+          const qtyDec = new Prisma.Decimal(def.quantity.toFixed(4));
+          const delta = def.adjustmentType === "DECREASE" ? qtyDec.negated() : qtyDec;
+          const next = computeNextBalanceState({
+            currentQty: currentBal?.quantityOnHand ?? new Prisma.Decimal(0),
+            currentAvgCost: currentBal?.averageCost ?? new Prisma.Decimal(0),
+            delta,
+            inboundUnitCost:
+              def.adjustmentType === "DECREASE"
+                ? null
+                : def.unitCost !== undefined
+                  ? new Prisma.Decimal(def.unitCost.toFixed(4))
+                  : null,
+            fallbackCost: product.purchasePrice,
+            allowNegativeStock: false,
+          });
+
+          await tx.stockBalance.upsert({
+            where: {
+              companyId_productId_warehouseId: {
+                companyId,
+                productId: product.id,
+                warehouseId,
+              },
+            },
+            update: {
+              quantityOnHand: next.quantityAfter,
+              averageCost: next.nextAverageCost,
+              totalValue: next.nextTotalValue,
+              lastMovementAt: occurredAt,
+            },
+            create: {
               companyId,
               productId: product.id,
               warehouseId,
+              quantityOnHand: next.quantityAfter,
+              averageCost: next.nextAverageCost,
+              totalValue: next.nextTotalValue,
+              lastMovementAt: occurredAt,
             },
-          },
-        });
-        const qtyDec = new Prisma.Decimal(def.quantity.toFixed(4));
-        const delta = def.adjustmentType === "DECREASE" ? qtyDec.negated() : qtyDec;
-        const next = computeNextBalanceState({
-          currentQty: currentBal?.quantityOnHand ?? new Prisma.Decimal(0),
-          currentAvgCost: currentBal?.averageCost ?? new Prisma.Decimal(0),
-          delta,
-          inboundUnitCost:
-            def.adjustmentType === "DECREASE"
-              ? null
-              : def.unitCost !== undefined
-                ? new Prisma.Decimal(def.unitCost.toFixed(4))
-                : null,
-          fallbackCost: product.purchasePrice,
-          allowNegativeStock: false,
-        });
+          });
 
-        await tx.stockBalance.upsert({
-          where: {
-            companyId_productId_warehouseId: {
+          const adj = await tx.stockAdjustment.create({
+            data: {
+              companyId,
+              warehouseId,
+              productId: product.id,
+              referenceNumber: def.referenceNumber,
+              idempotencyKey: `seed-${def.referenceNumber}`,
+              adjustmentType: def.adjustmentType,
+              quantity: qtyDec,
+              unitCost: next.effectiveUnitCost,
+              totalCost: next.movementTotalCost,
+              reason: def.reason,
+              createdById: actorUserId,
+              occurredAt,
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
               companyId,
               productId: product.id,
               warehouseId,
+              movementType:
+                def.adjustmentType === "OPENING_STOCK"
+                  ? "OPENING_STOCK"
+                  : def.adjustmentType === "INCREASE"
+                    ? "ADJUSTMENT_IN"
+                    : "ADJUSTMENT_OUT",
+              quantity: qtyDec,
+              quantityDelta: delta,
+              quantityBefore: next.quantityBefore,
+              quantityAfter: next.quantityAfter,
+              unitCost: next.effectiveUnitCost,
+              totalCost: next.movementTotalCost,
+              referenceNumber: def.referenceNumber,
+              reason: def.reason,
+              adjustmentId: adj.id,
+              createdById: actorUserId,
+              occurredAt,
             },
-          },
-          update: {
-            quantityOnHand: next.quantityAfter,
-            averageCost: next.nextAverageCost,
-            totalValue: next.nextTotalValue,
-            lastMovementAt: occurredAt,
-          },
-          create: {
-            companyId,
-            productId: product.id,
-            warehouseId,
-            quantityOnHand: next.quantityAfter,
-            averageCost: next.nextAverageCost,
-            totalValue: next.nextTotalValue,
-            lastMovementAt: occurredAt,
-          },
-        });
-
-        const adj = await tx.stockAdjustment.create({
-          data: {
-            companyId,
-            warehouseId,
-            productId: product.id,
-            referenceNumber: def.referenceNumber,
-            idempotencyKey: `seed-${def.referenceNumber}`,
-            adjustmentType: def.adjustmentType,
-            quantity: qtyDec,
-            unitCost: next.effectiveUnitCost,
-            totalCost: next.movementTotalCost,
-            reason: def.reason,
-            createdById: actorUserId,
-            occurredAt,
-          },
-        });
-
-        await tx.stockMovement.create({
-          data: {
-            companyId,
-            productId: product.id,
-            warehouseId,
-            movementType:
-              def.adjustmentType === "OPENING_STOCK"
-                ? "OPENING_STOCK"
-                : def.adjustmentType === "INCREASE"
-                  ? "ADJUSTMENT_IN"
-                  : "ADJUSTMENT_OUT",
-            quantity: qtyDec,
-            quantityDelta: delta,
-            quantityBefore: next.quantityBefore,
-            quantityAfter: next.quantityAfter,
-            unitCost: next.effectiveUnitCost,
-            totalCost: next.movementTotalCost,
-            referenceNumber: def.referenceNumber,
-            reason: def.reason,
-            adjustmentId: adj.id,
-            createdById: actorUserId,
-            occurredAt,
-          },
-        });
-        stockMovementsEnsured += 1;
-      });
+          });
+          stockMovementsEnsured += 1;
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+      );
     };
 
     for (let i = 0; i < SEED_OPENING_STOCKS.length; i += 1) {
@@ -1883,27 +1886,65 @@ export async function seedMasterDataForCompanies(
       const actorUserId = actorMap?.get(def.companySlug) ?? null;
       const transferredAt = new Date(Date.now() - (5 - i) * 86_400_000);
 
-      await prisma.$transaction(async (tx) => {
-        const transfer = await tx.stockTransfer.create({
-          data: {
-            companyId,
-            referenceNumber: def.referenceNumber,
-            idempotencyKey: `seed-${def.referenceNumber}`,
-            sourceWarehouseId: srcId,
-            destinationWarehouseId: dstId,
-            status: "COMPLETED",
-            reason: def.reason,
-            createdById: actorUserId,
-            transferredAt,
-          },
-        });
+      await prisma.$transaction(
+        async (tx) => {
+          const transfer = await tx.stockTransfer.create({
+            data: {
+              companyId,
+              referenceNumber: def.referenceNumber,
+              idempotencyKey: `seed-${def.referenceNumber}`,
+              sourceWarehouseId: srcId,
+              destinationWarehouseId: dstId,
+              status: "COMPLETED",
+              reason: def.reason,
+              createdById: actorUserId,
+              transferredAt,
+            },
+          });
 
-        for (const item of def.items) {
-          const product = skuLookup.get(def.companySlug)?.get(item.sku.toUpperCase());
-          if (!product) continue;
+          for (const item of def.items) {
+            const product = skuLookup.get(def.companySlug)?.get(item.sku.toUpperCase());
+            if (!product) continue;
 
-          const [srcBal, dstBal] = await Promise.all([
-            tx.stockBalance.findUnique({
+            const [srcBal, dstBal] = await Promise.all([
+              tx.stockBalance.findUnique({
+                where: {
+                  companyId_productId_warehouseId: {
+                    companyId,
+                    productId: product.id,
+                    warehouseId: srcId,
+                  },
+                },
+              }),
+              tx.stockBalance.findUnique({
+                where: {
+                  companyId_productId_warehouseId: {
+                    companyId,
+                    productId: product.id,
+                    warehouseId: dstId,
+                  },
+                },
+              }),
+            ]);
+
+            const qtyDec = new Prisma.Decimal(item.quantity.toFixed(4));
+            const srcNext = computeNextBalanceState({
+              currentQty: srcBal?.quantityOnHand ?? new Prisma.Decimal(0),
+              currentAvgCost: srcBal?.averageCost ?? new Prisma.Decimal(0),
+              delta: qtyDec.negated(),
+              fallbackCost: product.purchasePrice,
+              allowNegativeStock: false,
+            });
+            const dstNext = computeNextBalanceState({
+              currentQty: dstBal?.quantityOnHand ?? new Prisma.Decimal(0),
+              currentAvgCost: dstBal?.averageCost ?? new Prisma.Decimal(0),
+              delta: qtyDec,
+              inboundUnitCost: srcNext.effectiveUnitCost,
+              fallbackCost: product.purchasePrice,
+              allowNegativeStock: false,
+            });
+
+            await tx.stockBalance.upsert({
               where: {
                 companyId_productId_warehouseId: {
                   companyId,
@@ -1911,8 +1952,24 @@ export async function seedMasterDataForCompanies(
                   warehouseId: srcId,
                 },
               },
-            }),
-            tx.stockBalance.findUnique({
+              update: {
+                quantityOnHand: srcNext.quantityAfter,
+                averageCost: srcNext.nextAverageCost,
+                totalValue: srcNext.nextTotalValue,
+                lastMovementAt: transferredAt,
+              },
+              create: {
+                companyId,
+                productId: product.id,
+                warehouseId: srcId,
+                quantityOnHand: srcNext.quantityAfter,
+                averageCost: srcNext.nextAverageCost,
+                totalValue: srcNext.nextTotalValue,
+                lastMovementAt: transferredAt,
+              },
+            });
+
+            await tx.stockBalance.upsert({
               where: {
                 companyId_productId_warehouseId: {
                   companyId,
@@ -1920,128 +1977,77 @@ export async function seedMasterDataForCompanies(
                   warehouseId: dstId,
                 },
               },
-            }),
-          ]);
-
-          const qtyDec = new Prisma.Decimal(item.quantity.toFixed(4));
-          const srcNext = computeNextBalanceState({
-            currentQty: srcBal?.quantityOnHand ?? new Prisma.Decimal(0),
-            currentAvgCost: srcBal?.averageCost ?? new Prisma.Decimal(0),
-            delta: qtyDec.negated(),
-            fallbackCost: product.purchasePrice,
-            allowNegativeStock: false,
-          });
-          const dstNext = computeNextBalanceState({
-            currentQty: dstBal?.quantityOnHand ?? new Prisma.Decimal(0),
-            currentAvgCost: dstBal?.averageCost ?? new Prisma.Decimal(0),
-            delta: qtyDec,
-            inboundUnitCost: srcNext.effectiveUnitCost,
-            fallbackCost: product.purchasePrice,
-            allowNegativeStock: false,
-          });
-
-          await tx.stockBalance.upsert({
-            where: {
-              companyId_productId_warehouseId: {
-                companyId,
-                productId: product.id,
-                warehouseId: srcId,
+              update: {
+                quantityOnHand: dstNext.quantityAfter,
+                averageCost: dstNext.nextAverageCost,
+                totalValue: dstNext.nextTotalValue,
+                lastMovementAt: transferredAt,
               },
-            },
-            update: {
-              quantityOnHand: srcNext.quantityAfter,
-              averageCost: srcNext.nextAverageCost,
-              totalValue: srcNext.nextTotalValue,
-              lastMovementAt: transferredAt,
-            },
-            create: {
-              companyId,
-              productId: product.id,
-              warehouseId: srcId,
-              quantityOnHand: srcNext.quantityAfter,
-              averageCost: srcNext.nextAverageCost,
-              totalValue: srcNext.nextTotalValue,
-              lastMovementAt: transferredAt,
-            },
-          });
-
-          await tx.stockBalance.upsert({
-            where: {
-              companyId_productId_warehouseId: {
+              create: {
                 companyId,
                 productId: product.id,
                 warehouseId: dstId,
+                quantityOnHand: dstNext.quantityAfter,
+                averageCost: dstNext.nextAverageCost,
+                totalValue: dstNext.nextTotalValue,
+                lastMovementAt: transferredAt,
               },
-            },
-            update: {
-              quantityOnHand: dstNext.quantityAfter,
-              averageCost: dstNext.nextAverageCost,
-              totalValue: dstNext.nextTotalValue,
-              lastMovementAt: transferredAt,
-            },
-            create: {
-              companyId,
-              productId: product.id,
-              warehouseId: dstId,
-              quantityOnHand: dstNext.quantityAfter,
-              averageCost: dstNext.nextAverageCost,
-              totalValue: dstNext.nextTotalValue,
-              lastMovementAt: transferredAt,
-            },
-          });
+            });
 
-          await tx.stockTransferItem.create({
-            data: {
-              companyId,
-              transferId: transfer.id,
-              productId: product.id,
-              quantity: qtyDec,
-              unitCost: srcNext.effectiveUnitCost,
-              totalCost: srcNext.movementTotalCost,
-            },
-          });
-
-          await tx.stockMovement.createMany({
-            data: [
-              {
+            await tx.stockTransferItem.create({
+              data: {
                 companyId,
+                transferId: transfer.id,
                 productId: product.id,
-                warehouseId: srcId,
-                movementType: "TRANSFER_OUT",
                 quantity: qtyDec,
-                quantityDelta: qtyDec.negated(),
-                quantityBefore: srcNext.quantityBefore,
-                quantityAfter: srcNext.quantityAfter,
                 unitCost: srcNext.effectiveUnitCost,
                 totalCost: srcNext.movementTotalCost,
-                referenceNumber: def.referenceNumber,
-                reason: `${def.reason} (to ${def.destinationWarehouseCode})`,
-                transferId: transfer.id,
-                createdById: actorUserId,
-                occurredAt: transferredAt,
               },
-              {
-                companyId,
-                productId: product.id,
-                warehouseId: dstId,
-                movementType: "TRANSFER_IN",
-                quantity: qtyDec,
-                quantityDelta: qtyDec,
-                quantityBefore: dstNext.quantityBefore,
-                quantityAfter: dstNext.quantityAfter,
-                unitCost: srcNext.effectiveUnitCost,
-                totalCost: srcNext.movementTotalCost,
-                referenceNumber: def.referenceNumber,
-                reason: `${def.reason} (from ${def.sourceWarehouseCode})`,
-                transferId: transfer.id,
-                createdById: actorUserId,
-                occurredAt: transferredAt,
-              },
-            ],
-          });
-          stockMovementsEnsured += 2;
-        }
-      });
+            });
+
+            await tx.stockMovement.createMany({
+              data: [
+                {
+                  companyId,
+                  productId: product.id,
+                  warehouseId: srcId,
+                  movementType: "TRANSFER_OUT",
+                  quantity: qtyDec,
+                  quantityDelta: qtyDec.negated(),
+                  quantityBefore: srcNext.quantityBefore,
+                  quantityAfter: srcNext.quantityAfter,
+                  unitCost: srcNext.effectiveUnitCost,
+                  totalCost: srcNext.movementTotalCost,
+                  referenceNumber: def.referenceNumber,
+                  reason: `${def.reason} (to ${def.destinationWarehouseCode})`,
+                  transferId: transfer.id,
+                  createdById: actorUserId,
+                  occurredAt: transferredAt,
+                },
+                {
+                  companyId,
+                  productId: product.id,
+                  warehouseId: dstId,
+                  movementType: "TRANSFER_IN",
+                  quantity: qtyDec,
+                  quantityDelta: qtyDec,
+                  quantityBefore: dstNext.quantityBefore,
+                  quantityAfter: dstNext.quantityAfter,
+                  unitCost: srcNext.effectiveUnitCost,
+                  totalCost: srcNext.movementTotalCost,
+                  referenceNumber: def.referenceNumber,
+                  reason: `${def.reason} (from ${def.sourceWarehouseCode})`,
+                  transferId: transfer.id,
+                  createdById: actorUserId,
+                  occurredAt: transferredAt,
+                },
+              ],
+            });
+            stockMovementsEnsured += 2;
+          }
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+      );
     }
 
     const companyIds = Array.from(companyMap.values());

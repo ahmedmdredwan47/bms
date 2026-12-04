@@ -3,6 +3,7 @@ import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod } from "@/generated/prisma/enums";
+import { DEMO_COMPANY_SLUGS } from "@/lib/demo-accounts";
 import {
   normalizeAccountingCode,
   roundMoney,
@@ -951,6 +952,7 @@ export async function seedAccountingForCompanyInTx(
 
 export async function runSeedAccountingBackfill(prisma: PrismaClient) {
   const companies = await prisma.company.findMany({
+    where: { slug: { in: [...DEMO_COMPANY_SLUGS] } },
     select: { id: true, slug: true, name: true },
   });
 
@@ -962,12 +964,17 @@ export async function runSeedAccountingBackfill(prisma: PrismaClient) {
     const isDemoNorthstar =
       company.slug === "northstar-supply" || company.name.includes("Northstar");
 
-    await prisma.$transaction((tx) =>
-      seedAccountingForCompanyInTx(tx, {
-        companyId: company.id,
-        actorUserId: owner?.userId ?? null,
-        includeDemoExpenses: isDemoNorthstar,
-      })
+    await prisma.$transaction(
+      (tx) =>
+        seedAccountingForCompanyInTx(tx, {
+          companyId: company.id,
+          actorUserId: owner?.userId ?? null,
+          includeDemoExpenses: isDemoNorthstar,
+        }),
+      {
+        maxWait: 15_000,
+        timeout: 60_000,
+      }
     );
   }
 }
