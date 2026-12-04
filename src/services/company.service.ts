@@ -18,6 +18,7 @@ import {
   hasCompanyPermission,
   type CompanyRole,
 } from "@/lib/rbac";
+import { isDemoCompanySlug, isDemoUserEmail } from "@/lib/demo-accounts";
 import { hashInvitationToken } from "@/services/registration.service";
 import { DEFAULT_PRODUCT_UNITS } from "@/services/product.service";
 import {
@@ -47,7 +48,8 @@ export type CompanyServiceErrorCode =
   | "INVITATION_EMAIL_MISMATCH"
   | "MEMBER_NOT_FOUND"
   | "FORBIDDEN_ROLE_ESCALATION"
-  | "LAST_OWNER_PROTECTED";
+  | "LAST_OWNER_PROTECTED"
+  | "DEMO_RECORD_PROTECTED";
 
 export class CompanyServiceError extends Error {
   readonly code: CompanyServiceErrorCode;
@@ -594,6 +596,24 @@ export async function updateCompanyBranch(
   try {
     return await prisma.$transaction(async (tx) => {
       if (!data.isActive) {
+        if (
+          "company" in tx &&
+          tx.company &&
+          typeof tx.company.findUnique === "function"
+        ) {
+          const company = await tx.company.findUnique({
+            where: { id: companyId },
+            select: { slug: true },
+          });
+          if (isDemoCompanySlug(company?.slug)) {
+            throw new CompanyServiceError(
+              "DEMO_RECORD_PROTECTED",
+              "Core demo branches cannot be deactivated in demo mode.",
+              403
+            );
+          }
+        }
+
         const otherActiveCount = await tx.branch.count({
           where: { companyId, isActive: true, id: { not: branchId } },
         });
@@ -1196,6 +1216,28 @@ export async function updateCompanyMember(
       );
     }
 
+    if (
+      ((data.role && data.role !== target.role) || data.status === "SUSPENDED") &&
+      "company" in tx &&
+      tx.company &&
+      typeof tx.company.findUnique === "function" &&
+      "user" in tx &&
+      tx.user &&
+      typeof tx.user.findUnique === "function"
+    ) {
+      const [company, targetUser] = await Promise.all([
+        tx.company.findUnique({ where: { id: companyId }, select: { slug: true } }),
+        tx.user.findUnique({ where: { id: target.userId }, select: { email: true } }),
+      ]);
+      if (isDemoCompanySlug(company?.slug) && isDemoUserEmail(targetUser?.email)) {
+        throw new CompanyServiceError(
+          "DEMO_RECORD_PROTECTED",
+          "Core demo account roles and active status cannot be modified in demo mode.",
+          403
+        );
+      }
+    }
+
     const willLeaveOwnerRole =
       target.role === "OWNER" &&
       ((data.role && data.role !== "OWNER") || data.status === "SUSPENDED");
@@ -1326,6 +1368,27 @@ export async function removeCompanyMember(
         `Role ${actorMembership.role} cannot remove a ${target.role}.`,
         403
       );
+    }
+
+    if (
+      "company" in tx &&
+      tx.company &&
+      typeof tx.company.findUnique === "function" &&
+      "user" in tx &&
+      tx.user &&
+      typeof tx.user.findUnique === "function"
+    ) {
+      const [company, targetUser] = await Promise.all([
+        tx.company.findUnique({ where: { id: companyId }, select: { slug: true } }),
+        tx.user.findUnique({ where: { id: target.userId }, select: { email: true } }),
+      ]);
+      if (isDemoCompanySlug(company?.slug) && isDemoUserEmail(targetUser?.email)) {
+        throw new CompanyServiceError(
+          "DEMO_RECORD_PROTECTED",
+          "Core demo team members cannot be removed in demo mode.",
+          403
+        );
+      }
     }
 
     if (target.role === "OWNER" && target.status === "ACTIVE") {

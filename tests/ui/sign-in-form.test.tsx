@@ -4,6 +4,8 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SignInForm } from "@/components/auth/sign-in-form";
+import { SignInWorkspace } from "@/components/auth/sign-in-workspace";
+import { PUBLIC_DEMO_PASSWORD } from "@/lib/demo-accounts";
 
 const pushMock = vi.fn();
 const refreshMock = vi.fn();
@@ -88,5 +90,51 @@ describe("SignInForm", () => {
       "Invalid email or password"
     );
     expect(pushMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("SignInWorkspace with Explore Demo Accounts", () => {
+  beforeEach(() => {
+    pushMock.mockReset();
+    refreshMock.mockReset();
+    signInEmailMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders public demo credentials and logs in when clicking Login as Demo", async () => {
+    const user = userEvent.setup();
+    signInEmailMock.mockResolvedValueOnce({
+      data: { user: { id: "u-demo" } },
+      error: null,
+    });
+
+    render(<SignInWorkspace callbackUrl="/sales" />);
+
+    expect(screen.getByText(/explore demo accounts/i)).toBeInTheDocument();
+    expect(screen.getByText(/public demo credentials/i)).toBeInTheDocument();
+    expect(screen.getByText("Elena Vance")).toBeInTheDocument();
+    expect(screen.getByText("Marcus Chen")).toBeInTheDocument();
+    expect(screen.getByText("Priya Patel")).toBeInTheDocument();
+    expect(screen.getByText("Liam O'Connor")).toBeInTheDocument();
+
+    const demoButtons = screen.getAllByRole("button", { name: /login as demo/i });
+    expect(demoButtons.length).toBeGreaterThanOrEqual(4);
+
+    await user.click(demoButtons[0]);
+
+    await waitFor(() => {
+      expect(signInEmailMock).toHaveBeenCalledWith({
+        email: "owner@northstar.demo",
+        password: PUBLIC_DEMO_PASSWORD,
+      });
+    });
+
+    expect(screen.getByLabelText(/work email/i)).toHaveValue("owner@northstar.demo");
+    expect(screen.getByLabelText(/password/i)).toHaveValue(PUBLIC_DEMO_PASSWORD);
+    expect(pushMock).toHaveBeenCalledWith("/sales");
+    expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 });

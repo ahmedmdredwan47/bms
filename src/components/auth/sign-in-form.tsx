@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -13,17 +13,32 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export interface SignInFormProps {
-  callbackUrl?: string;
+export interface DemoSignInTrigger {
+  email: string;
+  password: string;
+  requestId: number;
 }
 
-export function SignInForm({ callbackUrl }: SignInFormProps) {
+export interface SignInFormProps {
+  callbackUrl?: string;
+  demoTrigger?: DemoSignInTrigger | null;
+  onSubmittingChange?: (submitting: boolean) => void;
+}
+
+export function SignInForm({
+  callbackUrl,
+  demoTrigger,
+  onSubmittingChange,
+}: SignInFormProps) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [isDemoSubmitting, setIsDemoSubmitting] = useState(false);
+  const lastDemoRequestIdRef = useRef<number | null>(null);
 
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<SignInInput>({
     resolver: zodResolver(signInSchema),
@@ -33,29 +48,59 @@ export function SignInForm({ callbackUrl }: SignInFormProps) {
     },
   });
 
-  async function onSubmit(values: SignInInput) {
-    setServerError(null);
+  const effectiveSubmitting = isSubmitting || isDemoSubmitting;
 
-    try {
-      const response = await authClient.signIn.email({
-        email: values.email,
-        password: values.password,
-      });
+  useEffect(() => {
+    onSubmittingChange?.(effectiveSubmitting);
+  }, [effectiveSubmitting, onSubmittingChange]);
 
-      if (response.error) {
+  const submitCredentials = useCallback(
+    async (values: SignInInput) => {
+      setServerError(null);
+
+      try {
+        const response = await authClient.signIn.email({
+          email: values.email.trim().toLowerCase(),
+          password: values.password,
+        });
+
+        if (response.error) {
+          setServerError(
+            response.error.message || "Unable to sign in with the provided credentials."
+          );
+          return;
+        }
+
+        router.push(sanitizeRedirectPath(callbackUrl));
+        router.refresh();
+      } catch {
         setServerError(
-          response.error.message || "Unable to sign in with the provided credentials."
+          "Authentication service is unavailable. Verify database and environment configuration."
         );
-        return;
       }
+    },
+    [callbackUrl, router]
+  );
 
-      router.push(sanitizeRedirectPath(callbackUrl));
-      router.refresh();
-    } catch {
-      setServerError(
-        "Authentication service is unavailable. Verify database and environment configuration."
-      );
+  useEffect(() => {
+    if (!demoTrigger || lastDemoRequestIdRef.current === demoTrigger.requestId) {
+      return;
     }
+
+    lastDemoRequestIdRef.current = demoTrigger.requestId;
+    setValue("email", demoTrigger.email, { shouldValidate: true });
+    setValue("password", demoTrigger.password, { shouldValidate: true });
+    setIsDemoSubmitting(true);
+    void submitCredentials({
+      email: demoTrigger.email,
+      password: demoTrigger.password,
+    }).finally(() => {
+      setIsDemoSubmitting(false);
+    });
+  }, [demoTrigger, setValue, submitCredentials]);
+
+  async function onSubmit(values: SignInInput) {
+    await submitCredentials(values);
   }
 
   return (
@@ -77,7 +122,7 @@ export function SignInForm({ callbackUrl }: SignInFormProps) {
           autoComplete="email"
           placeholder="owner@company.com"
           aria-invalid={Boolean(errors.email)}
-          disabled={isSubmitting}
+          disabled={effectiveSubmitting}
           {...register("email")}
         />
         {errors.email ? (
@@ -103,7 +148,7 @@ export function SignInForm({ callbackUrl }: SignInFormProps) {
           autoComplete="current-password"
           placeholder="••••••••"
           aria-invalid={Boolean(errors.password)}
-          disabled={isSubmitting}
+          disabled={effectiveSubmitting}
           {...register("password")}
         />
         {errors.password ? (
@@ -113,8 +158,8 @@ export function SignInForm({ callbackUrl }: SignInFormProps) {
         ) : null}
       </div>
 
-      <Button type="submit" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? (
+      <Button type="submit" className="w-full" disabled={effectiveSubmitting}>
+        {effectiveSubmitting ? (
           <>
             <Loader2 className="animate-spin" />
             Signing in...

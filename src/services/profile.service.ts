@@ -2,6 +2,7 @@ import "server-only";
 
 import { getPrismaClient, type PrismaClient } from "@/db/prisma";
 import { getAuth } from "@/lib/auth/auth";
+import { isDemoUserEmail } from "@/lib/demo-accounts";
 import {
   changePasswordSchema,
   updateProfileSchema,
@@ -10,17 +11,21 @@ import {
 } from "@/validation/auth.schema";
 
 export type ProfileErrorCode =
-  "INVALID_INPUT" | "USER_NOT_FOUND" | "INVALID_CURRENT_PASSWORD" | "SESSION_NOT_FOUND";
+  | "INVALID_INPUT"
+  | "USER_NOT_FOUND"
+  | "INVALID_CURRENT_PASSWORD"
+  | "SESSION_NOT_FOUND"
+  | "DEMO_ACCOUNT_PROTECTED";
 
 export class ProfileServiceError extends Error {
   readonly code: ProfileErrorCode;
-  readonly status: 400 | 404;
+  readonly status: 400 | 403 | 404;
   readonly issues?: Record<string, string[]>;
 
   constructor(
     code: ProfileErrorCode,
     message: string,
-    status: 400 | 404,
+    status: 400 | 403 | 404,
     issues?: Record<string, string[]>
   ) {
     super(message);
@@ -168,6 +173,20 @@ export async function changeUserPassword(
   }
 
   const data = parsed.data;
+  const prisma = prismaClient ?? getPrismaClient();
+
+  const existingUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true },
+  });
+  if (isDemoUserEmail(existingUser?.email)) {
+    throw new ProfileServiceError(
+      "DEMO_ACCOUNT_PROTECTED",
+      "Password changes are disabled for public demo accounts.",
+      403
+    );
+  }
+
   try {
     await getAuth().api.changePassword({
       body: {
@@ -189,7 +208,6 @@ export async function changeUserPassword(
     );
   }
 
-  const prisma = prismaClient ?? getPrismaClient();
   await prisma.auditLog.create({
     data: {
       actorUserId: userId,

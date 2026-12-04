@@ -21,6 +21,7 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "node prisma/seed.mjs",
+    "db:seed:demo": "node prisma/seed.mjs",
     "db:seed:reset": "node prisma/reset-demo.mjs",
     "db:seed-admin": "node prisma/seed-admin.mjs",
     "db:studio": "prisma studio",
