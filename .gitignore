@@ -22,7 +22,13 @@
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+*.log
+*.sqlite
+*.db
+*.dump
+*.sql.gz
 
 # debug
 npm-debug.log*

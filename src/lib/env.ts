@@ -53,9 +53,26 @@ export function getAuthBaseUrl(): string {
     return env.BETTER_AUTH_URL;
   }
   if (env.NODE_ENV === "production") {
+    const platformOrigin =
+      normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL) ??
+      normalizeOrigin(process.env.VERCEL_URL) ??
+      normalizeOrigin(process.env.RENDER_EXTERNAL_URL);
+    if (platformOrigin) {
+      return platformOrigin;
+    }
     throw new EnvConfigurationError(
       "BETTER_AUTH_URL must be configured in production environments."
     );
   }
   return "http://localhost:3000";
+}
+
+function normalizeOrigin(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+    ? trimmed
+    : `https://${trimmed}`;
 }

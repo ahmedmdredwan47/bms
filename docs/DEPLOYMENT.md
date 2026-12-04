@@ -4,6 +4,41 @@ This guide covers deploying **CoreBMS** (Next.js App Router + PostgreSQL + Prism
 
 ---
 
+## 0. Zero-Cost ($0/month) Free-Tier Deployment
+
+CoreBMS can be hosted with **$0 ongoing cost** and **no credit card required** using:
+
+| Layer                    | Provider                    | Permanent Free Tier Limits                                         | Key Caveats                                                         |
+| ------------------------ | --------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| **PostgreSQL**           | **Neon Free**               | 1 GB storage/project, 100 CU-hours/mo, 5 GB egress/mo, 10 branches | Scales to zero after 5 min idle (~0.5–2s wake-up); no auto-deletion |
+| **App (Primary)**        | **Vercel Hobby**            | 100 GB bandwidth/mo, 100 deploys/day, 15-min max function timeout  | Non-commercial / personal use only per Vercel Hobby ToS             |
+| **App (Commercial Alt)** | **Render Free Web Service** | 750 hrs/mo, 512 MB RAM, Docker (`render.yaml` + `Dockerfile`)      | Spins down after 15 min idle (~50–60s cold start)                   |
+| **Email (Optional)**     | **Resend Free**             | 3,000 emails/mo (100/day)                                          | Required only for self-service password reset emails                |
+
+> **Avoid Render's free PostgreSQL** for persistent data: it expires 30 days after creation and is deleted after a 14-day grace period. Always pair Render or Vercel with **Neon Free PostgreSQL**.
+
+### Quick Deploy: Neon + Vercel Hobby
+
+1. **Create a Neon PostgreSQL database** (no credit card): copy the pooled connection string (`?sslmode=require`).
+2. **Import the GitHub repo in Vercel** (no credit card): `vercel.json` automatically runs `npx prisma migrate deploy` (when `DATABASE_URL` is set) and `npm run build`.
+3. **Set Vercel Environment Variables**:
+   - `NODE_ENV=production`
+   - `DATABASE_URL=<your-neon-url>`
+   - `BETTER_AUTH_SECRET=<32+ char random base64 secret>`
+   - `BETTER_AUTH_URL=https://<your-project>.vercel.app`
+   - `NEXT_PUBLIC_APP_URL=https://<your-project>.vercel.app`
+   - `NEXT_PUBLIC_APP_NAME=CoreBMS`
+   - `AUTH_ALLOW_SIGNUP=false`
+   - `DB_POOL_MAX=5`
+   - `DB_HEALTHCHECK_TIMEOUT_MS=5000`
+4. **Bootstrap initial admin** from your local machine pointing `DATABASE_URL` to Neon:
+   ```bash
+   ADMIN_EMAIL="admin@example.com" ADMIN_PASSWORD="StrongPassword123!" npm run db:seed-admin
+   ```
+5. **Verify**: Visit `https://<your-project>.vercel.app/api/health` (expect HTTP `200` with `status: "ok"`).
+
+---
+
 ## 1. Environment Variables & Secrets Management
 
 Never commit `.env` files or real credentials to source control. Inject secrets via your platform's secret manager (e.g., AWS Secrets Manager, GCP Secret Manager, Vault, Kubernetes Secrets, or Render/Fly/Railway environment settings).

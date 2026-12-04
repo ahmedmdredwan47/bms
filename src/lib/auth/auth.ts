@@ -17,10 +17,24 @@ function createAuthInstance() {
   const secret = requireAuthSecret();
   const prisma = getPrismaClient();
 
+  const platformOrigins = [
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL,
+    process.env.RENDER_EXTERNAL_URL,
+  ]
+    .map((value) => {
+      const trimmed = value?.trim();
+      if (!trimmed) return undefined;
+      return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        ? trimmed
+        : `https://${trimmed}`;
+    })
+    .filter((origin): origin is string => Boolean(origin));
+
   const trustedOrigins = Array.from(
     new Set(
-      [baseURL, publicEnv.NEXT_PUBLIC_APP_URL].filter((origin): origin is string =>
-        Boolean(origin)
+      [baseURL, publicEnv.NEXT_PUBLIC_APP_URL, ...platformOrigins].filter(
+        (origin): origin is string => Boolean(origin)
       )
     )
   );

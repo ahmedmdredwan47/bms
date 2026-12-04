@@ -1,0 +1,30 @@
+# Render Blueprint for CoreBMS ($0 Free Web Service + External Neon PostgreSQL)
+# Note: Do NOT add Render's free PostgreSQL here because it expires after 30 days.
+# Use a permanent free Neon PostgreSQL database and paste its URL into DATABASE_URL.
+services:
+  - type: web
+    name: core-bms
+    runtime: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_NAME
+        value: CoreBMS
+      - key: AUTH_ALLOW_SIGNUP
+        value: "false"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: DB_HEALTHCHECK_TIMEOUT_MS
+        value: "5000"
